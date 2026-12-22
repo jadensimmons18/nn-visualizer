@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Backprop, Slowly: watching a neural network learn</title>
+  <meta name="description" content="An interactive essay that slows a neural network down until you can watch every multiplication, error signal and weight update, on real MNIST digits." />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='13' fill='%23d97757'/><circle cx='16' cy='16' r='5' fill='%23faf9f5'/></svg>" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,300..700;1,6..72,300..700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lenis@1.1.20/dist/lenis.css" />
+  <link rel="stylesheet" href="css/style.css" />
+
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/lenis@1.1.20/dist/lenis.min.js"></script>
+  <script type="module" src="js/main.js"></script>
+</head>
+<body>
+  <div class="progress" aria-hidden="true"><span></span></div>
+
+  <header class="nav">
+    <a class="brand" href="#top" aria-label="Backprop, Slowly: back to top">
+      <svg viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><circle cx="16" cy="16" r="13" fill="#d97757"/><circle cx="16" cy="16" r="5" fill="#faf9f5"/></svg>
+      <span>Backprop, <em>Slowly</em></span>
+    </a>
+    <nav aria-label="Sections">
+      <a href="#data">The data</a>
+      <a href="#anatomy">Anatomy</a>
+      <a href="#small">Small network</a>
+      <a href="#full">Full network</a>
+      <a href="#lab">Initialization lab</a>
+    </nav>
+  </header>
+
+  <main id="top">
+    <!-- ============================================================ HERO -->
+    <section class="hero">
+      <div class="hero-text">
+        <p class="eyebrow">An interactive essay on learning machines</p>
+        <h1>Watch a neural network learn, <em>one neuron at a time.</em></h1>
+        <p class="lede">Backpropagation is usually taught as a blur of matrix algebra. Here it runs at a walking pace on real handwritten digits. You can follow every multiplication, every error signal and every weight update as it happens, then change where the network starts and see how much that matters.</p>
+        <div class="hero-cta">
+          <a class="btn" href="#small">Start the walkthrough</a>
+          <a class="btn ghost" href="#data">Begin with the data</a>
+        </div>
+      </div>
+      <figure class="hero-mosaic" aria-label="A grid of handwritten digits from MNIST">
+        <canvas id="mosaic"></canvas>
+        <figcaption>Sixty handwritten digits drawn from the MNIST test set.</figcaption>
+      </figure>
+    </section>
+
+    <div class="loading" id="loading">
+      <span class="spinner" aria-hidden="true"></span> Loading 6,000 MNIST digits…
+    </div>
+
+    <!-- ============================================================ DATA -->
+    <section class="chapter" id="data">
+      <div class="prose reveal">
+        <p class="chapter-num">I.</p>
+        <h2>The data: seventy thousand handwritten digits</h2>
+        <p><span class="dropcap">M</span>NIST is the fruit fly of machine learning. Assembled in the 1990s from forms filled out by American high-school students and Census Bureau employees, it holds 70,000 images of the digits 0 to 9, each centred in a 28×28 pixel box. It is small enough to train on in seconds, yet varied enough that a hand-written rule like "a 1 is a vertical line" fails at once.</p>
+        <p>To a neural network an image is not a picture at all. It is a list of numbers, one per pixel, ranging from 0 (blank paper) to 1 (full ink). Unroll the 28 rows end to end and you get a single vector of <b>784 numbers</b>. That vector is all the network ever sees.</p>
+      </div>
+
+      <figure class="figure wide reveal" id="fig-data">
+        <div class="data-fig">
+          <div class="data-panel">
+            <canvas id="big-digit" width="28" height="28" aria-label="Selected digit, 28 by 28 pixels"></canvas>
+            <p class="panel-cap">28 × 28 pixels <span id="pixel-readout" class="mono muted">hover a pixel</span></p>
+          </div>
+          <div class="data-arrow" aria-hidden="true">→</div>
+          <div class="data-panel grow">
+            <canvas id="strip" width="784" height="1" aria-label="The same image unrolled into 784 numbers"></canvas>
+            <p class="panel-cap">…unrolled into one vector of 784 inputs: <span class="mono">x₁, x₂, …, x₇₈₄</span></p>
+            <canvas id="pooled" width="7" height="7" aria-label="The same image averaged down to 7 by 7"></canvas>
+            <p class="panel-cap">…or averaged down to 7 × 7 = <b>49</b> inputs for our small network.</p>
+          </div>
+        </div>
+        <div class="thumbs data-thumbs" id="data-thumbs"></div>
+        <figcaption><b>Figure 1.</b> Choose a digit. The 784-long strip is the same image read row by row. Look for the stroke as bursts of ink every 28 pixels. The 7×7 version keeps the rough shape with a sixteenth of the numbers.</figcaption>
+      </figure>
+    </section>
+
+    <!-- ============================================================ ANATOMY -->
+    <section class="chapter" id="anatomy">
+      <div class="prose reveal">
+        <p class="chapter-num">II.</p>
+        <h2>The anatomy of a guess, and of a correction</h2>
+        <p>Both networks in this essay have the same three-layer shape. Inputs feed a <em>hidden layer</em> of neurons, and those feed ten <em>output</em> neurons, one per digit. Every arrow carries a <em>weight</em>, and every neuron has a <em>bias</em>. These numbers are the network's entire knowledge, and learning means nothing more than adjusting them.</p>
+      </div>
+
+      <div class="anatomy reveal">
+        <article class="card">
+          <p class="card-num">1 · Forward</p>
+          <h3>Each neuron weighs its evidence</h3>
+          <p>A hidden neuron multiplies each input by a weight, adds them up with a bias, and passes the total through a ReLU, which keeps positive values and turns negative ones into zero.</p>
+          <div class="eq" data-tex="\begin{gathered} z_j = \sum_i w_{j,i}\, x_i + b_j \\[4pt] h_j = \operatorname{ReLU}(z_j) = \max(0,\, z_j) \end{gathered}"></div>
+        </article>
+        <article class="card">
+          <p class="card-num">2 · Guess</p>
+          <h3>Logits become probabilities</h3>
+          <p>Each output neuron sums the hidden activations into a score, or <em>logit</em>. The softmax turns all ten scores into probabilities that add up to one.</p>
+          <div class="eq" data-tex="\begin{gathered} u_k = \sum_j v_{k,j}\, h_j + c_k \\[4pt] p_k = \frac{e^{u_k}}{\sum_m e^{u_m}} \end{gathered}"></div>
+        </article>
+        <article class="card">
+          <p class="card-num">3 · Score</p>
+          <h3>The loss measures surprise</h3>
+          <p>Cross-entropy only cares how much probability went to the right answer. Confidently wrong guesses are punished hardest.</p>
+          <div class="eq" data-tex="L = -\ln p_y"></div>
+        </article>
+        <article class="card">
+          <p class="card-num">4 · Blame</p>
+          <h3>Errors flow backwards</h3>
+          <p>The chain rule hands each neuron its share of the blame, layer by layer, from the output back towards the input.</p>
+          <div class="eq" data-tex="\begin{gathered} \delta_k = p_k - [k{=}y] \\[4pt] \delta^h_j = [z_j > 0]\sum_k v_{k,j}\,\delta_k \end{gathered}"></div>
+        </article>
+        <article class="card">
+          <p class="card-num">5 · Learn</p>
+          <h3>Every weight steps downhill</h3>
+          <p>A weight's gradient is its neuron's error times the signal on its wire. Then each weight takes a small step against that gradient.</p>
+          <div class="eq" data-tex="\begin{gathered} \frac{\partial L}{\partial w_{j,i}} = \delta^h_j\, x_i \\[4pt] w \leftarrow w - \eta\,\frac{\partial L}{\partial w} \end{gathered}"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ============================================================ SMALL -->
+    <section class="chapter" id="small">
+      <div class="prose reveal">
+        <p class="chapter-num">III.</p>
+        <h2>A small network you can hold in your head</h2>
+        <p>Start small: 49 inputs (the 7×7 image), <b>6 hidden neurons</b> and 10 outputs, 364 parameters in all. Few enough that every connection is drawn, and you can watch each neuron take its turn.</p>
+        <p class="instructions"><b>How to use it.</b> Press <kbd>play</kbd> (or <kbd>space</kbd>) and the walkthrough moves through one complete training step, pausing several seconds on each step. Use <kbd>←</kbd> <kbd>→</kbd> to step by hand, or click the timeline. <b>Click any neuron to follow it.</b> Its part of the story expands into a detailed, multi-step account, and the inspector lets you edit its weights directly.</p>
+      </div>
+      <div class="figure full-bleed reveal" id="mini-lesson"></div>
+      <p class="fig-note reveal"><b>Figure 2.</b> One step of stochastic gradient descent on the small network. Try setting the weights to <em>All zeros</em> and watch the six hidden neurons compute identical values and receive no error at all.</p>
+    </section>
+
+    <!-- ============================================================ FULL -->
+    <section class="chapter" id="full">
+      <div class="prose reveal">
+        <p class="chapter-num">IV.</p>
+        <h2>The full network: all 784 pixels</h2>
+        <p>Now the real thing: every one of the 784 pixels connects to each of <b>16 hidden neurons</b>, 12,544 input weights in all. Drawing every wire at full strength would be a solid smear, so the wiring sits faint in the background. Only the strongest signals light up and carry pulses as each step plays.</p>
+        <p>Because a hidden neuron has one weight per pixel, its weights can be laid back out as a 28×28 image, a picture of <em>what that neuron is looking for</em>. At initialization these pictures are pure noise. Press <em>Train 1 epoch</em> and watch strokes and blobs appear as the neurons specialise.</p>
+      </div>
+      <div class="figure full-bleed reveal" id="full-lesson"></div>
+      <p class="fig-note reveal"><b>Figure 3.</b> The full 784 → 16 → 10 network. The hidden layer plays as a whole by default; follow a neuron to see its 784 weights, its input, their product and its gradient as heatmaps.</p>
+    </section>
+
+    <!-- ============================================================ LAB -->
+    <section class="chapter" id="lab">
+      <div class="prose reveal">
+        <p class="chapter-num">V.</p>
+        <h2>The initialization lab</h2>
+        <p>Before a network has seen a single example its weights must be set to <em>something</em>, and that choice matters far more than it seems to. Three things can go wrong:</p>
+        <ul class="fancy">
+          <li><b>Symmetry.</b> If every weight starts equal, every hidden neuron computes the same value and receives the same gradient. They stay twins forever, and a layer of sixteen neurons behaves like one.</li>
+          <li><b>Vanishing signals.</b> If weights are tiny, activations hover near their resting value and gradients shrink as they travel backwards. Learning stalls before it starts.</li>
+          <li><b>Exploding or dead units.</b> If weights are large, pre-activations are huge. ReLU outputs blow up and the first updates overshoot, which can push neurons permanently negative so they go <em>dead</em> and never learn again. (Sigmoid and tanh neurons instead pin to their flat extremes, where the gradient vanishes.)</li>
+        </ul>
+        <p>Schemes like <em>Xavier</em> and <em>He</em> pick the spread of the random weights from the number of inputs each neuron has, so signals keep a sensible size as they pass through. Run the comparison to see each failure play out, and the fixes work.</p>
+      </div>
+      <div class="figure wide reveal" id="lab-root"></div>
+    </section>
+
+    <!-- ============================================================ NOTES -->
+    <section class="chapter notes" id="notes">
+      <div class="prose reveal">
+        <h2>Notes &amp; further reading</h2>
+        <ol class="refs">
+          <li>Rumelhart, D. E., Hinton, G. E. &amp; Williams, R. J. (1986). <em>Learning representations by back-propagating errors.</em> Nature 323, 533–536.</li>
+          <li>LeCun, Y., Bottou, L., Bengio, Y. &amp; Haffner, P. (1998). <em>Gradient-based learning applied to document recognition.</em> Proceedings of the IEEE 86(11).</li>
+          <li>Glorot, X. &amp; Bengio, Y. (2010). <em>Understanding the difficulty of training deep feedforward neural networks.</em> AISTATS.</li>
+          <li>He, K., Zhang, X., Ren, S. &amp; Sun, J. (2015). <em>Delving deep into rectifiers.</em> ICCV.</li>
+          <li>Nielsen, M. (2015). <em>Neural Networks and Deep Learning.</em> Determination Press.</li>
+        </ol>
+        <p class="small muted">Everything on this page runs in your browser, in plain JavaScript, with no machine-learning library. The data is a fixed sample of 5,000 training and 1,000 test images from MNIST. The small network sees each image averaged to 7×7 and rescaled so its darkest block is 1.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>Backprop, <em>Slowly</em></span>
+    <a href="#top">Back to top ↑</a>
+  </footer>
+</body>
+</html>
